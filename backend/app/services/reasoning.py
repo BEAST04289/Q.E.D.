@@ -7,6 +7,13 @@ from app.services.vision import vision_service
 import os
 
 class ReasoningEngine:
+    # Defaults to preventing Template Errors
+    DEFAULT_PARAMS = {
+        "pendulum": {"LENGTH": 2.0, "GRAVITY": 9.8, "INITIAL_ANGLE": 0.5, "DAMPING": 0.0},
+        "projectile": {"VELOCITY": 10.0, "ANGLE": 45.0, "GRAVITY": 9.8, "HEIGHT": 0.0},
+        "spring": {"STIFFNESS": 5.0, "MASS": 1.0, "AMPLITUDE": 2.0, "DAMPING": 0.0}
+    }
+
     async def predict_physics(self, phenomenon: str, params: dict) -> dict:
         """
         Act 3: 'I CAN THINK'.
@@ -34,12 +41,12 @@ class ReasoningEngine:
         }}
         """
         # Use simple model for math
-        response = await gemini_client.flash_model.generate_content_async(prompt)
-        text = response.text.replace("```json", "").replace("```", "").strip()
-        
         try:
+            response = await gemini_client.flash_model.generate_content_async(prompt)
+            text = response.text.replace("```json", "").replace("```", "").strip()
             return json.loads(text)
-        except:
+        except Exception as e:
+            print(f"Prediction Error: {e}")
             return {
                 "prediction_label": "Unknown", 
                 "prediction_value": "N/A", 
@@ -56,9 +63,20 @@ class ReasoningEngine:
         """
         print(f"🧠 [Reasoning] Starting Newton Loop for {job_id}...")
         
+        # Normalize and Fill Defaults
+        phenom_key = phenomenon.lower() if phenomenon else "pendulum"
+        defaults = self.DEFAULT_PARAMS.get(phenom_key, self.DEFAULT_PARAMS["pendulum"])
+        
+        # Normalize incoming params to UpperCase
+        normalized_params = {k.upper(): v for k, v in params.items()}
+        
+        # Merge: Defaults < Normalized Params
+        full_params = {**defaults, **normalized_params}
+        print(f"   [Params] {full_params}")
+        
         # Iteration 1: Initial Simulation
-        print(f"   [Step 1] Initial Simulation ({phenomenon})...")
-        code_v1 = injector.generate_code(phenomenon, params)
+        print(f"   [Step 1] Initial Simulation ({phenom_key})...")
+        code_v1 = injector.generate_code(phenom_key, full_params)
         sim_video_v1 = await Sandbox.run_simulation(code_v1, f"{job_id}_v1")
         
         # Vision Extraction

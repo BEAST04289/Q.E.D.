@@ -3,10 +3,19 @@ import os
 import subprocess
 import shutil
 
-# Directories (Mapped volumes)
-QUEUE_DIR = "/app/queue"       # Where backend drops code
-OUTPUT_DIR = "/app/media"      # Where Manim outputs video
-PROCESSED_DIR = "/app/processed" # Archive
+# Directories (Relative to this script)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+if os.getenv("IS_DOCKER"):
+    QUEUE_DIR = "/app/queue"
+    OUTPUT_DIR = "/app/media" 
+    PROCESSED_DIR = "/app/processed"
+    MEDIA_ROOT = "/app"
+else:
+    QUEUE_DIR = os.path.join(BASE_DIR, "queue")
+    OUTPUT_DIR = os.path.join(BASE_DIR, "../experiments") # Output to project experiments folder
+    PROCESSED_DIR = os.path.join(BASE_DIR, "processed")
+    MEDIA_ROOT = BASE_DIR
 
 def run_manim(code_path, filename):
     print(f"🎬 Processing: {filename}")
@@ -19,47 +28,66 @@ def run_manim(code_path, filename):
         "manim", 
         "-qm", 
         "--disable_caching", 
-        "--media_dir", "/app",  # Manim internal output
+        "--media_dir", MEDIA_ROOT,  # Manim internal output
         "-o", filename.replace(".py", ".mp4"),
         code_path, 
         "SimulationScene" # The class name we expect
     ]
     
     try:
+        # Check if manim is in path, else try python -m manim
+        if shutil.which("manim") is None:
+             cmd[0] = "python"
+             cmd.insert(1, "-m")
+             cmd.insert(2, "manim")
+
+        print(f"   Command: {' '.join(cmd)}")
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         
         if result.returncode == 0:
             print(f"✅ Success: {filename}")
-            # Move the specific output file to our shared 'experiments' folder
-            # Manim structure: /app/videos/template/720p30/SimulationScene.mp4
-            # We need to find it and move it to /app/media (which maps to ./experiments)
             
-            # (Hack for Manim's nested output structure)
-            # The filename stem is used by manim for the folder name usually, or the class name?
-            # User script assumes filename.replace('.py', '') 
-            # But wait, manim output folder depends on the input file name usually.
+            # Locate output file
+            # Manim structure: MEDIA_ROOT/videos/template/720p30/SimulationScene.mp4
+            # OR MEDIA_ROOT/videos/filename/720p30/SimulationScene.mp4
+            # We search recursively in MEDIA_ROOT/videos
             
-            # Let's robustly find the file.
-            # cmd output usually tells us where it went.
+            job_name = filename.replace(".py", "") # e.g. job_123_v1
+            search_start = os.path.join(MEDIA_ROOT, "videos")
             
-            # Based on user script:
-            src = f"/app/videos/{filename.replace('.py', '')}/720p30/SimulationScene.mp4"
-            dst = f"{OUTPUT_DIR}/{filename.replace('.py', '.mp4')}"
+            found_src = None
             
-            if os.path.exists(src):
-                shutil.move(src, dst)
+            # Targeted search first
+            possible_path = os.path.join(search_start, job_name, "720p30", "SimulationScene.mp4")
+            if os.path.exists(possible_path):
+                found_src = possible_path
+            else:
+                # Fallback: Search for any .mp4 created in last 1 min? 
+                # Or just walk.
+                print(f"⚠️ File not found at {possible_path}. Searching in {search_start}...")
+                for root, dirs, files in os.walk(search_start):
+                    if "SimulationScene.mp4" in files:
+                        found_src = os.path.join(root, "SimulationScene.mp4")
+                        break
+                    
+                    # Sometimes manim names it after the file output name if -o is used?
+                    # We used -o filename.replace(".py", ".mp4")
+                    # So expected file is expected output name.
+                    target_name = filename.replace(".py", ".mp4")
+                    if target_name in files:
+                        found_src = os.path.join(root, target_name)
+                        break
+
+            dst = os.path.join(OUTPUT_DIR, filename.replace(".py", ".mp4"))
+            
+            if found_src and os.path.exists(found_src):
+                # Ensure destination directory exists
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.move(found_src, dst)
+                print(f"   Moved to: {dst}")
                 return True, "Success"
             else:
-                # Fallback search
-                print(f"⚠️ File not found at expected path {src}. Searching...")
-                for root, dirs, files in os.walk("/app/videos"):
-                    for file in files:
-                        if file.endswith(".mp4"):
-                            src_fallback = os.path.join(root, file)
-                            shutil.move(src_fallback, dst)
-                            return True, "Success (Fallback found)"
-                
-                return False, f"Manim ran, but file not found at {src}"
+                return False, f"Manim ran, but output file not found. Checked {search_start}"
         else:
             print(f"❌ Error: {result.stderr}")
             return False, result.stderr

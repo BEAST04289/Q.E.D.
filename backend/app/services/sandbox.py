@@ -2,10 +2,18 @@ import os
 import time
 import asyncio
 
-# Shared Volumes (Must match docker-compose mapping)
-# Inside Backend container:
-QUEUE_DIR = "/app/simulation-engine/queue" 
-OUTPUT_DIR = "/app/experiments"
+# Shared Volumes
+# If running in Docker, these are absolute.
+# If running locally (Windows/Mac), they are relative to the project root.
+if os.getenv("IS_DOCKER"):
+    QUEUE_DIR = "/app/simulation-engine/queue" 
+    OUTPUT_DIR = "/app/experiments"
+else:
+    # Assuming running from 'backend' dir
+    # Path to 'simulation-engine/queue'
+    QUEUE_DIR = os.path.join(os.path.dirname(__file__), "../../../simulation-engine/queue")
+    OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "../../../experiments")
+
 
 class Sandbox:
     @staticmethod

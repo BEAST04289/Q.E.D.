@@ -14,6 +14,7 @@ class GeminiClient:
         
         # Initialize models
         # Using Gemini 3 Preview models found in API list
+        # Confirmed via script: models/gemini-3-pro-preview exists!
         self.multimodal_model = genai.GenerativeModel('gemini-3-pro-preview') 
         self.flash_model = genai.GenerativeModel('gemini-3-flash-preview')
         
@@ -22,9 +23,11 @@ class GeminiClient:
         Analyzes a single video frame with text prompt.
         """
         # Upload the file
+        # Note: upload_file is sync, but typically fast for images. 
+        # For strict async, run in executor, but for hackathon this is fine.
         img = genai.upload_file(frame_path)
         
-        response = self.multimodal_model.generate_content([prompt, img])
+        response = await self.multimodal_model.generate_content_async([prompt, img])
         return response.text
 
     async def deep_think(self, context: str, prompt: str):
@@ -34,7 +37,7 @@ class GeminiClient:
         # In Gemini 3, this would enable specific reasoning tokens.
         # For now, we prompt engineer it.
         full_prompt = f"Context: {context}\n\nTask: {prompt}\n\nThinking Process:"
-        response = self.multimodal_model.generate_content(full_prompt)
+        response = await self.multimodal_model.generate_content_async(full_prompt)
         return response.text
 
     async def generate_code(self, context: str, prompt: str) -> str:
@@ -46,7 +49,7 @@ class GeminiClient:
             f"Task: {prompt}\n"
             "Output strictly the Python code. No markdown backticks."
         )
-        response = self.flash_model.generate_content(full_prompt)
+        response = await self.flash_model.generate_content_async(full_prompt)
         # Strip backticks if model ignored instruction
         clean_code = response.text.replace("```python", "").replace("```", "").strip()
         return clean_code
@@ -78,7 +81,8 @@ class GeminiClient:
         """
         
         # Use multimodal model or flash depending on token cost. Flash is fine here.
-        response = self.flash_model.generate_content(prompt)
+        # Fixed: Async call
+        response = await self.flash_model.generate_content_async(prompt)
         text = response.text.replace("```json", "").replace("```", "").strip()
         
         try:

@@ -81,10 +81,18 @@ async def analyze_video(file: UploadFile = File(...)):
     cap = cv2.VideoCapture(temp_path)
     ret, frame = cap.read()
     frame_path = f"backend/temp/{job_id}_frame.jpg"
-    if ret:
-        cv2.imwrite(frame_path, frame)
+    
+    if not ret:
+        cap.release()
+        print(f"❌ OpenCV failed to read video: {temp_path}")
+        raise HTTPException(status_code=400, detail="Could not read video file. Ensure valid format.")
+        
+    cv2.imwrite(frame_path, frame)
     cap.release()
     
+    if not os.path.exists(frame_path):
+         raise HTTPException(status_code=500, detail="Frame extraction failed (file not created).")
+
     # SYSTEM PROMPT for Analysis
     analysis_prompt = """
     Analyze this physics video.

@@ -29,7 +29,15 @@ export default function UploadPage() {
             });
 
             if (!response.ok) {
-                throw new Error("Upload failed");
+                let errorMessage = "Upload failed";
+                try {
+                    const errorData = await response.json();
+                    errorMessage = errorData.detail || errorMessage;
+                } catch {
+                    const errorText = await response.text();
+                    errorMessage = errorText || errorMessage;
+                }
+                throw new Error(errorMessage);
             }
 
             const data = await response.json();
