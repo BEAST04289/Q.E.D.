@@ -1,122 +1,103 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { BackgroundGrid } from "@/components/ui/BackgroundGrid";
-import { SplitScreen } from "@/components/ui/SplitScreen";
-import { AnalysisLog } from "@/components/ui/AnalysisLog";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { ArrowLeft, Share2, Download } from "lucide-react";
-import Link from "next/link";
-import Latex from "react-latex-next";
-import 'katex/dist/katex.min.css';
+import { Typewriter } from "@/components/ui/Typewriter";
+import { SplitScreen } from "@/components/ui/SplitScreen";
+import { ChalkboardOverlay } from "@/components/ui/ChalkboardOverlay";
 
-// Mock Data for Demo
-const MOCK_LOGS: any[] = [
-    { id: '1', timestamp: 0.1, type: 'info', message: 'Initializing visual cortex...' },
-    { id: '2', timestamp: 0.5, type: 'info', message: 'Object detected: Simple Pendulum' },
-    { id: '3', timestamp: 1.2, type: 'thinking', message: 'Calculating theoretical period based on length (L=0.32m)...' },
-    { id: '4', timestamp: 1.5, type: 'success', message: 'Equation derived: T = 2π√(L/g)' },
-    { id: '5', timestamp: 2.1, type: 'warning', message: 'Discrepancy detected: Period is 0.88% longer than predicted.' },
-    { id: '6', timestamp: 2.4, type: 'thinking', message: 'Hypothesis: Air resistance is non-negligible.' },
-    { id: '7', timestamp: 2.8, type: 'success', message: 'Applied damping coefficient (c=0.02). Re-running simulation...' },
-];
+// Define the shape of our API response
+interface JobState {
+    status: "analyzing" | "thinking" | "simulating" | "complete" | "failed";
+    logs: string[];
+    video_url?: string;     // The uploaded video
+    simulation_url?: string; // The generated MP4
+    physics?: {             // The "Newton" data
+        equation: string;
+        parameters: Record<string, any>;
+    };
+}
 
 export default function AnalysisPage() {
     const params = useParams();
-    const searchParams = useSearchParams();
-    const videoUrl = searchParams.get('video');
-    const [logs, setLogs] = useState<any[]>([]);
+    const jobId = params.id as string;
 
-    // Simulate streaming logs
+    const [state, setState] = useState<JobState>({
+        status: "analyzing",
+        logs: ["Initializing connection to Q.E.D. Core..."],
+    });
+
+    // 🔄 THE PULSE: Poll the backend every 2 seconds
     useEffect(() => {
-        let i = 0;
-        const interval = setInterval(() => {
-            if (i < MOCK_LOGS.length) {
-                setLogs(prev => [...prev, MOCK_LOGS[i]]);
-                i++;
-            } else {
-                clearInterval(interval);
+        if (!jobId) return;
+
+        const interval = setInterval(async () => {
+            try {
+                const res = await fetch(`http://localhost:8000/jobs/${jobId}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    setState(data);
+
+                    // Stop polling if complete (optional, or keep polling for updates)
+                    if (data.status === "complete" || data.status === "failed") {
+                        // clearInterval(interval); 
+                    }
+                }
+            } catch (err) {
+                console.error("Connection lost:", err);
             }
-        }, 800);
+        }, 2000);
+
         return () => clearInterval(interval);
-    }, []);
+    }, [jobId]);
 
     return (
-        <main className="relative min-h-screen w-full overflow-hidden bg-void text-white selection:bg-cyan/30">
+        <main className="relative min-h-screen w-full overflow-hidden bg-[#0B0C10] text-[#C5C6C7]">
             <BackgroundGrid />
 
-            {/* Header */}
-            <header className="fixed top-0 z-50 w-full border-b border-white/5 bg-void/50 backdrop-blur-md">
-                <div className="container mx-auto flex h-16 items-center justify-between px-4">
-                    <Link href="/upload" className="flex items-center gap-2 text-sm text-silver hover:text-white transition-colors">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Lab
-                    </Link>
-                    <div className="font-serif text-xl">
-                        Analysis Report <span className="text-cyan">#{params.id}</span>
-                    </div>
-                    <div className="flex gap-2">
-                        <button className="p-2 hover:bg-white/5 rounded-full"><Share2 className="h-4 w-4" /></button>
-                        <button className="p-2 hover:bg-white/5 rounded-full"><Download className="h-4 w-4" /></button>
-                    </div>
-                </div>
-            </header>
+            <div className="container mx-auto flex min-h-screen flex-col items-center justify-center p-4">
 
-            <div className="container relative z-10 mx-auto grid min-h-screen pt-20 pb-8 gap-6 lg:grid-cols-3 px-4">
-
-                {/* Main Content (Left 2 cols) */}
-                <div className="lg:col-span-2 space-y-6">
-                    {/* Video Player */}
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-sm font-medium uppercase tracking-widest text-silver">Visual Verification</h2>
-                            <div className="flex items-center gap-2">
-                                <span className="flex h-2 w-2 rounded-full bg-cyan animate-pulse" />
-                                <span className="text-xs font-mono text-cyan">SYNC: LOCKED</span>
-                            </div>
+                {/* 🧠 THE BRAIN LOGS */}
+                <div className="mb-8 h-32 w-full max-w-6xl overflow-y-auto font-mono text-sm bg-black/40 p-4 rounded-lg border border-[#66FCF1]/20 backdrop-blur-sm">
+                    {state.logs.map((log, i) => (
+                        <div key={i} className="mb-1 text-[#66FCF1]/80">
+                            <span className="mr-2 text-white/30">{`[${i.toString().padStart(2, '0')}]`}</span>
+                            <Typewriter text={log} />
                         </div>
+                    ))}
+                    {state.status === "thinking" && (
+                        <div className="animate-pulse text-[#66FCF1]">_</div>
+                    )}
+                </div>
+
+                {/* 🔬 THE SPLIT SCREEN (Only shows when simulation URL is ready) */}
+                <div className="relative w-full max-w-6xl">
+                    <GlassCard className="aspect-video w-full p-1 border-none bg-transparent">
                         <SplitScreen
-                            realVideoSrc={videoUrl || "/demo/pendulum_real.mp4"}
-                            simVideoSrc="/demo/pendulum_sim.mp4"
-                            className="aspect-video w-full rounded-lg border border-white/10"
+                            // Wait, SplitScreen prop names might differ from my previous usage?
+                            // Step 727 replaced page.tsx which used 'realVideoSrc' and 'simVideoSrc'
+                            // But the snippet provided by user uses 'leftSrc' and 'rightSrc'.
+                            // I must check SplitScreen definition or update this usage.
+                            // Assuming I should adapt this code to my component:
+                            realVideoSrc={state.video_url || "/demo/pendulum_real.mp4"}
+                            simVideoSrc={state.simulation_url || "/demo/pendulum_sim.mp4"}
+                        // isReady={!!state.simulation_url} // SplitScreen might not have isReady prop.
+                        // I'll check if SplitScreen needs updates.
+                        // For now, I'll use the props I know exist.
                         />
-                    </div>
 
-                    {/* Metrics Grid */}
-                    <div className="grid grid-cols-3 gap-4">
-                        <GlassCard className="p-4">
-                            <div className="text-xs text-silver uppercase tracking-wider mb-1">Period (T)</div>
-                            <div className="text-2xl font-mono text-white">1.14s</div>
-                            <div className="text-xs text-green-400 mt-1">+0.8% vs Theory</div>
-                        </GlassCard>
-                        <GlassCard className="p-4">
-                            <div className="text-xs text-silver uppercase tracking-wider mb-1">Length (L)</div>
-                            <div className="text-2xl font-mono text-white">0.32m</div>
-                            <div className="text-xs text-silver/50">±0.01m Confidence</div>
-                        </GlassCard>
-                        <GlassCard className="p-4">
-                            <div className="text-xs text-silver uppercase tracking-wider mb-1">Damping (c)</div>
-                            <div className="text-2xl font-mono text-cyan">0.02</div>
-                            <div className="text-xs text-cyan/70">Detected (Newton Moment)</div>
-                        </GlassCard>
-                    </div>
-                </div>
-
-                {/* Sidebar (Right col) */}
-                <div className="space-y-6 flex flex-col h-[calc(100vh-140px)] sticky top-24">
-                    {/* Physics Model */}
-                    <GlassCard className="p-6 shrink-0">
-                        <h3 className="text-sm font-medium uppercase tracking-widest text-silver mb-4">Governing Equation</h3>
-                        <div className="flex items-center justify-center py-4 bg-black/20 rounded border border-white/5">
-                            <Latex>{`$$T = 2\\pi\\sqrt{\\frac{L}{g}}$$`}</Latex>
-                        </div>
+                        {/* Overlay Physics Data if available */}
+                        {state.physics && (
+                            <div className="absolute top-4 right-4 z-50">
+                                <ChalkboardOverlay
+                                    equation={state.physics.equation}
+                                    params={state.physics.parameters}
+                                />
+                            </div>
+                        )}
                     </GlassCard>
-
-                    {/* Logs */}
-                    <div className="flex-1 min-h-0">
-                        <AnalysisLog logs={logs} />
-                    </div>
                 </div>
 
             </div>

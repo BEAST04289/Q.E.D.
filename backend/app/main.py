@@ -1,4 +1,5 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
@@ -11,6 +12,8 @@ import json
 from app.gemini.client import gemini_client
 from app.services.reasoning import reasoning_engine
 from app.services.sandbox import Sandbox
+from app.state import jobs_db, update_job_log, update_job_status
+import datetime
 
 load_dotenv()
 
@@ -29,28 +32,125 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount 'experiments' to serve generated videos
-# Host path './experiments' maps to '/experiments' in URL
-# Mount 'backend/temp' to serve uploaded videos
+# Mount paths
 os.makedirs("backend/temp", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="backend/temp"), name="uploads")
 
-# Mount 'experiments' to serve generated videos
-# Host path './experiments' maps to '/experiments' in URL
 os.makedirs("experiments", exist_ok=True)
 app.mount("/experiments", StaticFiles(directory="experiments"), name="experiments")
 
 # ----------------------------------------------------
-# 1. ANALYZE (The Eyes + Brain)
+# Job Polling (Source of Truth)
 # ----------------------------------------------------
+@app.get("/jobs/{job_id}")
+async def get_job_status(job_id: str):
+    """
+    The Heartbeat: Frontend polls this to update the UI.
+    """
+    if job_id not in jobs_db:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return jobs_db[job_id]
+
+@app.get("/simulation/{filename}")
+async def get_simulation_video(filename: str):
+    file_path = f"experiments/{filename}"
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="Simulation not ready")
+    return FileResponse(file_path)
+
+# ----------------------------------------------------
+# 1. ANALYZE (Background Process)
+# ----------------------------------------------------
+async def process_video_task(job_id: str, temp_path: str, video_url: str):
+    """
+    Background Task: Runs full analysis without blocking response.
+    """
+    try:
+        update_job_status(job_id, "analyzing")
+        update_job_log(job_id, "🧠 Gemini 3 Vision: Scanning video frames...")
+
+        # Extract Frame
+        import cv2
+        cap = cv2.VideoCapture(temp_path)
+        ret, frame = cap.read()
+        cap.release()
+        
+        frame_path = f"backend/temp/{job_id}_frame.jpg"
+        if ret:
+            cv2.imwrite(frame_path, frame)
+        else:
+            update_job_log(job_id, "❌ Error: Could not read video frame.")
+            update_job_status(job_id, "failed")
+            return
+
+        # SYSTEM PROMPT for Analysis
+        analysis_prompt = """
+        Analyze this physics video.
+        Return JSON:
+        {
+            "phenomenon": "pendulum" | "projectile" | "spring",
+            "params": { "LENGTH": 2.5, "GRAVITY": 9.8, "INITIAL_ANGLE": 0.2 },
+            "confidence": 0.85
+        }
+        """
+        
+        # 1. Vision Analysis
+        analysis_json = await gemini_client.analyze_video_frame(frame_path, analysis_prompt)
+        # Clean markdown
+        analysis_data = json.loads(analysis_json.replace("```json", "").replace("```", "").strip())
+        
+        update_job_log(job_id, f"✅ Detected: {analysis_data.get('phenomenon').upper()}")
+        update_job_log(job_id, f"📊 Parameters extracted: {analysis_data.get('params')}")
+        
+        # 2. Prediction (Deep Think)
+        update_job_status(job_id, "thinking")
+        update_job_log(job_id, "🤔 Q.E.D. Deep Think: Deriving governing equations...")
+        
+        prediction = await reasoning_engine.predict_physics(
+            analysis_data.get("phenomenon"), 
+            analysis_data.get("params")
+        )
+        
+        update_job_log(job_id, f"📐 Equation: {prediction.get('formula_latex')}")
+        
+        # 3. Store Intermediate Result (so frontend can show physics)
+        jobs_db[job_id]["physics"] = {
+            "equation": prediction.get('formula_latex'),
+            "parameters": analysis_data.get("params")
+        }
+        
+        # 4. Simulation (Newton Loop)
+        update_job_status(job_id, "simulating")
+        update_job_log(job_id, "💻 Simulation Engine: Generating Python/Manim code...")
+        
+        result = await reasoning_engine.analyze_and_refine(
+            job_id=job_id,
+            real_video_path=temp_path,
+            phenomenon=analysis_data.get("phenomenon"),
+            params=analysis_data.get("params")
+        )
+        
+        # 5. Success
+        video_filename = os.path.basename(result.get("final_video"))
+        simulation_url = f"http://localhost:8000/simulation/{video_filename}"
+        
+        jobs_db[job_id]["simulation_url"] = simulation_url
+        update_job_log(job_id, "✨ Analysis Complete. Simulation Ready.")
+        update_job_status(job_id, "complete")
+
+    except Exception as e:
+        print(f"Background Task Error: {e}")
+        update_job_log(job_id, f"❌ Error: {str(e)}")
+        update_job_status(job_id, "failed")
+
+
 @app.post("/analyze")
-async def analyze_video(file: UploadFile = File(...)):
+async def analyze_video(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     """
-    1. Uploads video.
-    2. Uses Gemini to identify phenomenon & parameters.
-    3. Uses Gemini to predict physics.
+    Starts the analysis job asynchronously.
+    Returns job_id immediately.
     """
-    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    job_id = str(uuid.uuid4())
     
     # Save Video Locally
     os.makedirs("backend/temp", exist_ok=True)
@@ -61,120 +161,20 @@ async def analyze_video(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, buffer)
         
     print(f"received video: {temp_path}")
-
-    # Construct URL for the frontend
-    # Assuming backend runs on same host/port, or via proxy. 
-    # Frontend will use relative path or full URL if needed.
-    # Ideally should be environment variable for BASE_URL, but relative path works if proxying 
-    # or absolute path if frontend knows backend URL.
     video_url = f"http://localhost:8000/uploads/{filename}"
 
-    # TODO: Extract a frame for Gemini 
-    # For now, we assume Gemini can handle video or we take 1st frame.
-    # We will implement frame extraction helper later if needed.
-    # Passing the video file path directly to gemini client (which handles upload)
-    
-    # Note: Gemini 1.5/3 accepts video files. 
-    # Our client.analyze_video_frame takes a frame_path.
-    # Let's extract a frame using OpenCV for analysis PROMPT.
-    import cv2
-    cap = cv2.VideoCapture(temp_path)
-    ret, frame = cap.read()
-    frame_path = f"backend/temp/{job_id}_frame.jpg"
-    
-    if not ret:
-        cap.release()
-        print(f"❌ OpenCV failed to read video: {temp_path}")
-        raise HTTPException(status_code=400, detail="Could not read video file. Ensure valid format.")
-        
-    cv2.imwrite(frame_path, frame)
-    cap.release()
-    
-    if not os.path.exists(frame_path):
-         raise HTTPException(status_code=500, detail="Frame extraction failed (file not created).")
-
-    # SYSTEM PROMPT for Analysis
-    analysis_prompt = """
-    Analyze this physics video.
-    Return JSON:
-    {
-        "phenomenon": "pendulum" | "projectile" | "spring",
-        "params": {
-             "LENGTH": 2.5,
-             "GRAVITY": 9.8,
-             "INITIAL_ANGLE": 0.2
-             ...
-        },
-        "confidence": 0.85
+    # Initialize DB Entry
+    jobs_db[job_id] = {
+        "status": "queued",
+        "logs": ["Video upload received. Queuing for Cortex..."],
+        "video_url": video_url,
+        "created_at": str(datetime.datetime.now())
     }
-    """
     
-    try:
-        # 1. Vision Analysis
-        analysis_json = await gemini_client.analyze_video_frame(frame_path, analysis_prompt)
-        # Clean markdown
-        analysis_data = json.loads(analysis_json.replace("```json", "").replace("```", "").strip())
-        
-        # 2. Prediction (Deep Think)
-        prediction = await reasoning_engine.predict_physics(
-            analysis_data.get("phenomenon"), 
-            analysis_data.get("params")
-        )
-        
-        return {
-            "status": "success",
-            "job_id": job_id,
-            "video_path": temp_path,
-            "video_url": video_url,
-            "analysis": analysis_data,
-            "prediction": prediction
-        }
-
-    except Exception as e:
-        print(f"Analysis Error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-# ----------------------------------------------------
-# 2. SIMULATE (The Hands + Correction Loop)
-# ----------------------------------------------------
-import pydantic
-
-class SimulationRequest(pydantic.BaseModel):
-    job_id: str
-    video_path: str 
-    phenomenon: str
-    params: dict
-
-@app.post("/simulate")
-async def run_simulation(req: SimulationRequest):
-    """
-    Triggers the Reasoning Engine's Newton Loop.
-    """
-    try:
-        # Call the full reasoning loop
-        result = await reasoning_engine.analyze_and_refine(
-            job_id=req.job_id,
-            real_video_path=req.video_path,
-            phenomenon=req.phenomenon,
-            params=req.params
-        )
-        
-        # Result contains final_video path (internal docker path).
-        # We need to convert it to a URL.
-        # Docker Path: /app/experiments/xyz.mp4
-        # Host Path: ./experiments/xyz.mp4
-        # URL: /experiments/xyz.mp4
-        
-        internal_path = result.get("final_video")
-        filename = os.path.basename(internal_path)
-        video_url = f"/experiments/{filename}"
-        
-        result["video_url"] = video_url
-        return result
-        
-    except Exception as e:
-        print(f"Simulation Error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    # Add to background tasks
+    background_tasks.add_task(process_video_task, job_id, temp_path, video_url)
+    
+    return {"status": "accepted", "job_id": job_id, "video_url": video_url}
 
 @app.get("/")
 async def root():
