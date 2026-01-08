@@ -31,6 +31,12 @@ app.add_middleware(
 
 # Mount 'experiments' to serve generated videos
 # Host path './experiments' maps to '/experiments' in URL
+# Mount 'backend/temp' to serve uploaded videos
+os.makedirs("backend/temp", exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="backend/temp"), name="uploads")
+
+# Mount 'experiments' to serve generated videos
+# Host path './experiments' maps to '/experiments' in URL
 os.makedirs("experiments", exist_ok=True)
 app.mount("/experiments", StaticFiles(directory="experiments"), name="experiments")
 
@@ -48,11 +54,20 @@ async def analyze_video(file: UploadFile = File(...)):
     
     # Save Video Locally
     os.makedirs("backend/temp", exist_ok=True)
-    temp_path = f"backend/temp/{job_id}_{file.filename}"
+    filename = f"{job_id}_{file.filename}"
+    temp_path = f"backend/temp/{filename}"
+    
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
         
     print(f"received video: {temp_path}")
+
+    # Construct URL for the frontend
+    # Assuming backend runs on same host/port, or via proxy. 
+    # Frontend will use relative path or full URL if needed.
+    # Ideally should be environment variable for BASE_URL, but relative path works if proxying 
+    # or absolute path if frontend knows backend URL.
+    video_url = f"http://localhost:8000/uploads/{filename}"
 
     # TODO: Extract a frame for Gemini 
     # For now, we assume Gemini can handle video or we take 1st frame.
@@ -102,6 +117,7 @@ async def analyze_video(file: UploadFile = File(...)):
             "status": "success",
             "job_id": job_id,
             "video_path": temp_path,
+            "video_url": video_url,
             "analysis": analysis_data,
             "prediction": prediction
         }
