@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/:/app/
+      # MAPPING FOR DISPATCHER
+      - ./simulation-engine:/app/simulation-engine
+      - ./experiments:/app/experiments
+    env_file:
+      - ./backend/.env
+
+  simulator:
+    image: manimcommunity/manim:v0.18.0
+    container_name: qed-simulator
+    entrypoint: [ "python", "/app/worker.py" ]
+    volumes:
+      - ./simulation-engine:/app
+      - ./experiments:/app/media # Shared output
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G

@@ -1,0 +1,20 @@
+FROM manimcommunity/manim:latest
+
+WORKDIR /app
+USER root
+
+# Install system dependencies if any needed
+RUN apt-get update && apt-get install -y python3-pip
+
+# Copy requirements and install
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy service code
+COPY start_sandbox.py .
+
+# Create directories
+RUN mkdir -p /app/output /app/media && chmod -R 777 /app
+
+# Run API
+CMD ["uvicorn", "start_sandbox:app", "--host", "0.0.0.0", "--port", "8001"]
