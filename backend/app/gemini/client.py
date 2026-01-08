@@ -12,11 +12,11 @@ class GeminiClient:
         
         genai.configure(api_key=api_key)
         
-        # Initialize models
-        # Using Gemini 3 Preview models found in API list
-        # Confirmed via script: models/gemini-3-pro-preview exists!
-        self.multimodal_model = genai.GenerativeModel('gemini-3-pro-preview') 
-        self.flash_model = genai.GenerativeModel('gemini-3-flash-preview')
+        # Initialize Gemini Clients
+        # Use gemini-2.0-flash-exp for high-volume vision tasks to avoid Quota restrictions
+        self.multimodal_model = genai.GenerativeModel("gemini-2.0-flash-exp")
+        # Keep flash model for code generation/light tasks
+        self.flash_model = genai.GenerativeModel('gemini-2.0-flash-exp')
         
     async def analyze_video_frame(self, frame_path: str, prompt: str):
         """
